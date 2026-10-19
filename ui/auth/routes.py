@@ -53,6 +53,7 @@ def start_auth() -> Response:
         sign_transaction(auth_tx, config.grade_checker_cookie_secret),
         max_age=config.auth_transaction_ttl_seconds,
     )
+    clear_session_cookie(response)
     return _no_store(response)
 
 

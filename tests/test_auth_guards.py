@@ -284,6 +284,7 @@ def test_franchise_guard_uses_validated_claim_not_route_or_query_input(
     assert response.status_code == 403
     assert guard_harness.data_spy.calls == 0
     assert response.headers["Cache-Control"] == "no-store"
+    assert b"/auth/start?next=/franchise/99" in response.data
 
 
 def test_matching_franchise_and_student_permission_allow_data_access(

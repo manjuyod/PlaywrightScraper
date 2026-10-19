@@ -11,6 +11,7 @@ from flask import Flask
 from ui.auth import routes, transaction
 from ui.auth.client import ClientError
 from ui.auth.models import AuthClaims, GrantIntrospection
+from ui.auth.session import GradeSession, sign_session
 from ui.auth.routes import bp
 
 
@@ -204,6 +205,41 @@ def test_start_ignores_user_supplied_destinations(
 
     assert auth_tx.return_path == "/"
     assert "attacker.example" not in response.headers["Location"]
+
+
+def test_start_clears_previous_account_session(
+    app: Flask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = app.test_client()
+    previous = GradeSession(
+        device_id="old-device",
+        grant_id="old-grant",
+        crm_role="2",
+        franchise_id=57,
+        permissions=("dashboard.read", "students.read"),
+        issued_at=1_900_000_000,
+        expires_at=1_900_028_800,
+    )
+    client.set_cookie(
+        SESSION_COOKIE_NAME,
+        sign_session(previous, "test-cookie-secret"),
+        domain="grades.tutoringclub.com",
+        secure=True,
+    )
+
+    response = client.get(
+        "/auth/start?next=%2Ffranchise%2F16",
+        base_url="https://grades.tutoringclub.com",
+    )
+
+    assert response.status_code == 302
+    _assert_cookie_cleared(response, SESSION_COOKIE_NAME)
+    assert client.get_cookie(SESSION_COOKIE_NAME, domain="grades.tutoringclub.com") is None
+    auth_tx = transaction.load_transaction(
+        _cookie_from_headers(response, transaction.TRANSACTION_COOKIE_NAME),
+        "test-cookie-secret",
+    )
+    assert auth_tx.return_path == "/franchise/16"
 
 
 def test_callback_redeems_then_introspects_and_issues_minimum_session(

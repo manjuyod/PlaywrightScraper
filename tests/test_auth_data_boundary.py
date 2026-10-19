@@ -303,6 +303,7 @@ def test_cross_franchise_requests_fail_before_private_data_loaders(
 
     assert response.status_code == 403
     assert boundary_harness.data_calls == []
+    assert f"/auth/start?next={path}".encode() in response.data
 
 
 def test_dashboard_loaders_receive_only_validated_session_franchise(

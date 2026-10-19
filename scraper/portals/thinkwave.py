@@ -5,12 +5,16 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 from bs4.element import Tag
 from playwright.async_api import TimeoutError as PlaywrightTimeout
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 from typing_extensions import override
 
 from .base import PortalEngine, UniversalLoginConfig
 from .utils import canonicalize_course_title, canonicalize_grade
-
 
 _GRADES_PATH = "/secure/final_grades/"
 
@@ -60,7 +64,9 @@ class Thinkwave(PortalEngine):
         parsed: dict[str, float] = {}
         for row in soup.select("#mainView .grid-grade > .grid-body > .grid-item"):
             title = row.select_one(".grid-item-wrap > .row > .col-md-4 .col-md-6 > b")
-            grade = row.select_one(".grid-item-wrap > .row > .col-md-8 .grid-item-list .col-6.opacity-70")
+            grade = row.select_one(
+                ".grid-item-wrap > .row > .col-md-8 .grid-item-list .col-6.opacity-70"
+            )
             if not isinstance(title, Tag) or not isinstance(grade, Tag):
                 continue
             course = canonicalize_course_title(title.get_text(" ", strip=True))

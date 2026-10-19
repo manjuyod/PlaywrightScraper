@@ -6,13 +6,18 @@ Grade Checker uses CRM-owned browser-device authorization and keeps all device
 keys and proof operations on the CRM origin:
 
 - `/auth/start` creates a short-lived PKCE transaction and redirects to the
-  fixed CRM device authorization page.
+  fixed CRM device authorization page. It clears any previous Grade session
+  cookie so a CRM account switch starts with a fresh Grade authorization.
 - `/auth/callback` redeems the returned authorization code through the local
   Rust authentication service, introspects its grant, and creates an HTTP-only
   Grade session cookie. Center admins land on `/`; tutors land on their
   server-validated `/franchise/<franchise_id>` route.
 - Every protected request validates the Grade session and introspects the live
   Rust grant before loading dashboard data.
+- A direct franchise or student URL with a valid Grade session for a different
+  franchise returns 403 with a link to reauthorize that exact destination
+  through the current CRM account. The route loads no student data before the
+  new grant is validated.
 - `/` returns a data-free sign-in page when no Grade session cookie is present;
   an existing session still requires `dashboard.read` before the overview loads.
   `/api/jobs` requires `dashboard.read`; franchise and student routes require

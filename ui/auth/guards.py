@@ -5,6 +5,7 @@ from functools import wraps
 from typing import Callable, ParamSpec, TypeVar, cast
 
 from flask import Response, g, jsonify, make_response, redirect, request, url_for
+from markupsafe import escape
 
 from .client import ClientError, RustAuthClient
 from .config import load_auth_config
@@ -101,12 +102,10 @@ def require_franchise(
             except _AuthFlowError as exc:
                 return _failure_response(exc, api=False)
             route_franchise = kwargs.get("franchise_id")
-            if (
-                permission not in claims.permissions
-                or type(route_franchise) is not int
-                or route_franchise != claims.franchise_id
-            ):
+            if permission not in claims.permissions or type(route_franchise) is not int:
                 return _forbidden(api=False)
+            if route_franchise != claims.franchise_id:
+                return _franchise_mismatch()
             return view(*args, **kwargs)
 
         return wrapped
@@ -162,6 +161,17 @@ def _forbidden(*, api: bool) -> Response:
         response = make_response(jsonify({"error": "forbidden"}), 403)
     else:
         response = make_response("Access denied.", 403)
+    return _no_store(response)
+
+
+def _franchise_mismatch() -> Response:
+    destination = url_for(request.endpoint, **(request.view_args or {}))
+    restart_url = url_for("auth.start_auth", next=destination)
+    response = make_response(
+        "Access denied. If you switched CRM accounts, "
+        f'<a href="{escape(restart_url)}">authorize this page with your current CRM account</a>.',
+        403,
+    )
     return _no_store(response)
 
 
