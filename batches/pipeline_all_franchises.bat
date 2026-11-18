@@ -6,7 +6,7 @@ echo Running pipeline for all configured franchises...
 setlocal enableextensions
 set "FAILED="
 
-for %%F in (6 8 16 11 15 57 19 49 60 74 87) do (
+for %%F in (6 8 16 11 15 57 19 28 49 60 74 87) do (
   echo.
   echo ===== Franchise %%F =====
   call "%~dp0pipeline_franchise.bat" %%F

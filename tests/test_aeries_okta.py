@@ -136,6 +136,7 @@ def test_existing_non_irvine_alternate_login_remains_unchanged(monkeypatch):
 
 def test_post_sso_timeout_does_not_repeat_okta_submission(monkeypatch):
     from scraper.portals.aeries_okta import IusdOktaError
+    from scraper.portals.base import PortalEngine
 
     helper = AsyncMock()
     monkeypatch.setattr("scraper.portals.aeries.complete_iusd_okta_login", helper)
@@ -145,11 +146,12 @@ def test_post_sso_timeout_does_not_repeat_okta_submission(monkeypatch):
 
     monkeypatch.setattr("scraper.portals.utils.universal_login_flow", handoff)
     monkeypatch.setattr(Aeries, "validate_login", AsyncMock(side_effect=PlaywrightTimeout("fixture timeout")))
+    monkeypatch.setattr(PortalEngine.login.retry, "wait", wait_none())
     engine = Aeries(object(), USERNAME, PASSWORD, PORTAL)
 
     async def scenario():
         with pytest.raises(IusdOktaError, match="iusd_okta_already_attempted"):
-            await Aeries.login.retry_with(wait=wait_none())(engine)
+            await engine.login()
 
     asyncio.run(scenario())
     helper.assert_awaited_once()

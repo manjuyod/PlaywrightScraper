@@ -12,7 +12,14 @@ from scraper.agenda_contract import AgendaRecord
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from .aeries_agenda import collect_aeries_agenda
-from .aeries_gradebook import collect_tustin_grades, is_tustin_url
+from .aeries_gradebook import (
+    collect_tustin_grades,
+    is_nmusd_url,
+    is_trusted_aeries_url,
+    is_tustin_url,
+    parse_nmusd_report_card,
+)
+from .aeries_nmusd import NmusdLoginError, complete_nmusd_login
 from .aeries_okta import IusdOktaError, complete_iusd_okta_login, is_iusd_portal
 from .base import GradeMap, PortalEngine, UniversalLoginConfig
 from .utils import (
@@ -47,6 +54,21 @@ class Aeries(PortalEngine):
         # login form. Use the Family Portal linked by that district directory.
         if self.login_url == "https://familyportal.svusd.org/ParentPortal/LoginParent.aspx":
             self.login_url = "https://saddlebackvalleyusd.aeries.net/student/LoginParent.aspx"
+
+    @override
+    async def login(self, first_name: str | None = None) -> None:
+        if not is_nmusd_url(self.login_url):
+            return await super().login(first_name=first_name)
+
+        self.logger.info("portal.login.nmusd.started")
+        try:
+            await complete_nmusd_login(
+                self.page, login_url=self.login_url, username=self.sid, password=self.pw,
+            )
+        except (self.LoginError, NmusdLoginError) as exc:
+            self.logger.warning("portal.login.%s", str(exc))
+            raise
+        self.logger.info("portal.login.succeeded")
 
     async def _is_logged_in(self) -> bool:
         url = self.page.url or ""
@@ -157,6 +179,21 @@ class Aeries(PortalEngine):
     async def nav_to_grades(self) -> bool:
         main_grades_selector = "#NavMainGrades"
         sub_grades_selector = "#NavSubGrades"
+        if is_nmusd_url(self.login_url) and not await self.page.locator(main_grades_selector).is_visible():
+            # The responsive navbar hides the published report link behind its hamburger.
+            report_link = self.page.locator("a#NavSubGrades[href], #NavSubGrades a[href]").first
+            if not await report_link.count():
+                return False
+            target = await report_link.evaluate("link => link.href")
+            if (
+                not is_trusted_aeries_url(self.page.url, self.login_url)
+                or not is_trusted_aeries_url(target, self.login_url)
+                or urlsplit(target).hostname != urlsplit(self.page.url).hostname
+                or not urlsplit(target).path.lower().endswith("/grades.aspx")
+            ):
+                raise RuntimeError("aeries_gradebook_origin_unverified")
+            await self.page.goto(target, wait_until="domcontentloaded", timeout=30_000)
+            return True
         await self.page.click(main_grades_selector)
         sub_grades_elem = self.page.locator(sub_grades_selector)
         if await exists(sub_grades_elem):
@@ -199,12 +236,15 @@ class Aeries(PortalEngine):
             self.logger.info("portal.fetch.completed", extra={"course_count": len(grades)})
             return grades
         try:
+            nmusd = is_nmusd_url(self.login_url)
+            if nmusd and not is_trusted_aeries_url(self.page.url, self.login_url):
+                raise RuntimeError("aeries_gradebook_origin_unverified")
             await self.raise_login_error_if("Dashboard" not in self.page.url)
             await self.page.wait_for_timeout(3000)
 
             soup = await self._dashboard_snapshot()
             class_table = soup.find("div", id="divClass")
-            if class_table is None:
+            if class_table is None and not (nmusd and soup.select_one("#NavSubGrades")):
                 await self.page.click("#StudentNameDropDown")
                 await self.page.click("#StudentNameDropDownMenu")
                 await self.page.wait_for_load_state()
@@ -214,17 +254,20 @@ class Aeries(PortalEngine):
 
             grades_page_exists = await self.nav_to_grades()
             if grades_page_exists:
-                table_selector = "tr[id$='ReadRow1']"
-                course_selector = "td[data-tcfc='CRS.CO']"
-                grade_selector = "td[data-tcfc='GRD.M2']"
-
-                courses_dict = await grades_table_to_dict(
-                    self.page,
-                    table_selector,
-                    course_selector,
-                    grade_selector,
-                    decompose_labels=True,
-                )
+                if nmusd:
+                    if not is_trusted_aeries_url(self.page.url, self.login_url) or not urlsplit(
+                        self.page.url
+                    ).path.lower().endswith("/grades.aspx"):
+                        raise RuntimeError("aeries_gradebook_origin_unverified")
+                    courses_dict = parse_nmusd_report_card(await self.page.content())
+                else:
+                    courses_dict = await grades_table_to_dict(
+                        self.page,
+                        "tr[id$='ReadRow1']",
+                        "td[data-tcfc='CRS.CO']",
+                        "td[data-tcfc='GRD.M2']",
+                        decompose_labels=True,
+                    )
                 if courses_dict:
                     self.logger.info(
                         "portal.fetch.completed", extra={"course_count": len(courses_dict)}
