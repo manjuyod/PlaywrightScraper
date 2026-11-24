@@ -6,9 +6,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 from playwright.async_api import async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from scraper.portals.aeries import Aeries
-from scraper.portals.aeries_agenda import collect_aeries_agenda, parse_aeries_gradebook
+from scraper.portals.aeries_agenda import AeriesAgendaError, collect_aeries_agenda, parse_aeries_gradebook
 
 
 LEGACY_LOGIN = "https://parentnet.tustin.k12.ca.us/ParentPortal/LoginParent.aspx"
@@ -85,21 +86,36 @@ def test_tustin_summary_card_layout_and_empty_shape_validation():
 
 
 class Locator:
+    def __init__(self, *, visible=True):
+        self.visible = visible
+
+    async def is_visible(self):
+        return self.visible
+
+    async def count(self):
+        return 0
+
     async def wait_for(self, **kwargs):
-        pass
+        if not self.visible:
+            raise PlaywrightTimeout("gradebook selector did not become visible")
 
 
 class Page:
-    def __init__(self, url=ORIGIN + "/student/Dashboard.aspx", final_url=None):
+    def __init__(self, url=ORIGIN + "/student/Dashboard.aspx", final_url=None, gradebook_url=None):
         self.url = url
         self.final_url = final_url
+        self.gradebook_url = gradebook_url or ORIGIN + "/student/GradebookDetails.aspx"
+        self.gradebook_selector = Locator(visible=self.url == self.gradebook_url)
         self.gotos = []
 
     async def goto(self, url, **kwargs):
         self.gotos.append(url)
         self.url = self.final_url or url
+        self.gradebook_selector.visible = self.url == self.gradebook_url
 
     def locator(self, selector):
+        if selector == "#ctl00_MainContent_subGBS_dlGN":
+            return self.gradebook_selector
         return Locator()
 
     async def content(self):
@@ -118,10 +134,12 @@ def test_grade_collector_uses_summary_through_legacy_tustin_url():
     asyncio.run(run())
 
 
-def test_agenda_accepts_known_tustin_redirect():
+def test_agenda_accepts_aeries_redirect_and_alternate_gradebook_path():
     async def run():
-        page = Page()
-        records = await collect_aeries_agenda(page, login_url=LEGACY_LOGIN)
+        redirected_gradebook = "https://other.aeries.net/student/assignments"
+        page = Page(final_url=redirected_gradebook, gradebook_url=redirected_gradebook)
+        engine = Aeries(page, "student", "password", "https://legacy.example/LoginParent.aspx")
+        records = await engine.get_agenda()
         assert len(records) == 1
         assert page.gotos == [ORIGIN + "/student/GradebookDetails.aspx"]
     asyncio.run(run())
@@ -129,29 +147,29 @@ def test_agenda_accepts_known_tustin_redirect():
 
 @pytest.mark.parametrize("url", [
     "https://tustinusd.aeries.net.attacker.test/student/Dashboard.aspx",
-    "https://other.aeries.net/student/Dashboard.aspx",
     "http://tustinusd.aeries.net/student/Dashboard.aspx",
-    "https://tustinusd.aeries.net:444/student/Dashboard.aspx",
 ])
-def test_agenda_rejects_untrusted_initial_origin(url):
+def test_agenda_rejects_unrecognized_initial_page(url):
     async def run():
         page = Page(url)
-        with pytest.raises(RuntimeError, match="origin_unverified"):
-            await collect_aeries_agenda(page, login_url=LEGACY_LOGIN)
+        with pytest.raises(AeriesAgendaError, match="page_unrecognized"):
+            await collect_aeries_agenda(page)
         assert page.gotos == []
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("final", [
-    "https://other.aeries.net/student/GradebookDetails.aspx",
-    "http://tustinusd.aeries.net/student/GradebookDetails.aspx",
-    ORIGIN + "/student/LoginParent.aspx",
-])
-def test_agenda_checks_origin_and_page_again_after_navigation(final):
+@pytest.mark.parametrize(
+    ("final", "error"),
+    [
+        ("http://tustinusd.aeries.net/student/GradebookDetails.aspx", "page_unrecognized"),
+        (ORIGIN + "/student/LoginParent.aspx", "gradebook_unavailable"),
+    ],
+)
+def test_agenda_checks_gradebook_after_navigation(final, error):
     async def run():
         page = Page(final_url=final)
-        with pytest.raises(RuntimeError, match="origin_unverified"):
-            await collect_aeries_agenda(page, login_url=ORIGIN + "/student/LoginParent.aspx")
+        with pytest.raises(AeriesAgendaError, match=error):
+            await collect_aeries_agenda(page)
     asyncio.run(run())
 
 
@@ -206,8 +224,10 @@ def test_agenda_requests_only_active_gradebooks_and_keeps_courses_separate():
                             </select></form>'''
                     await route.fulfill(body=body, content_type="text/html")
                 await page.route("**/*", serve)
-                await page.goto(ORIGIN + "/student/Dashboard.aspx")
-                records = await collect_aeries_agenda(page, login_url=LEGACY_LOGIN)
+                gradebook_url = "https://district.example/student/assignments"
+                await page.goto(gradebook_url)
+                records = await collect_aeries_agenda(page)
+                assert page.url == gradebook_url
                 assert sorted(requests) == ["math", "science"]
                 assert {r["course"] for r in records} == {"Math", "Science"}
             finally:

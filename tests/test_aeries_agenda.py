@@ -145,6 +145,12 @@ class Locator:
     async def wait_for(self, **kwargs: object) -> None:
         self.waits.append(kwargs)
 
+    async def is_visible(self) -> bool:
+        return False
+
+    async def count(self) -> int:
+        return 1
+
 
 class Page:
     def __init__(self, payloads: object) -> None:
@@ -159,8 +165,7 @@ class Page:
         self.url = url
 
     def locator(self, selector: str) -> Locator:
-        assert selector == "#ctl00_MainContent_subGBS_dlGN"
-        return self.selector
+        return self.selector if selector == "#ctl00_MainContent_subGBS_dlGN" else Locator()
 
     async def evaluate(self, script: str) -> object:
         assert "Promise.all" in script
@@ -186,12 +191,7 @@ def test_collector_uses_one_navigation_and_one_concurrent_browser_evaluation() -
         ]
     )
 
-    records = asyncio.run(
-        collect_aeries_agenda(
-            page,  # type: ignore[arg-type]
-            login_url="https://district.example/student/LoginParent.aspx",
-        )
-    )
+    records = asyncio.run(collect_aeries_agenda(page))  # type: ignore[arg-type]
 
     assert len(records) == 1
     assert page.gotos == ["https://district.example/student/GradebookDetails.aspx"]

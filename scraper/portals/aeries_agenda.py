@@ -8,6 +8,7 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 from playwright.async_api import Page
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from scraper.agenda_contract import AgendaRecord, AgendaStatus
 from scraper.assignment_metadata import (
@@ -15,7 +16,6 @@ from scraper.assignment_metadata import (
     normalize_assignment_category,
     normalize_assignment_score,
 )
-from .aeries_gradebook import is_trusted_aeries_url
 
 
 class AeriesAgendaError(RuntimeError):
@@ -25,6 +25,7 @@ class AeriesAgendaError(RuntimeError):
 
 
 _GRADEBOOK_SELECTOR = "#ctl00_MainContent_subGBS_dlGN"
+_AERIES_DASHBOARD_SELECTOR = "#StudentNameDropDown, #NavMainGrades, #divClass"
 _ASSIGNMENT_ROOT = "[id$='assignmentsView']"
 _ASSIGNMENT_CARD = ".Card"
 _TITLE = ".TextHeading"
@@ -72,6 +73,7 @@ async () => {
         const response = await fetch(form.action, {
             method: 'POST',
             body,
+            mode: 'same-origin',
             credentials: 'same-origin',
             headers: {
                 'X-MicrosoftAjax': 'Delta=true',
@@ -232,18 +234,27 @@ def parse_aeries_gradebook(
     return records
 
 
-async def collect_aeries_agenda(page: Page, *, login_url: str) -> list[AgendaRecord]:
-    if not is_trusted_aeries_url(page.url, login_url):
-        raise AeriesAgendaError("aeries_agenda_origin_unverified")
-    details_url = urljoin(page.url, "GradebookDetails.aspx")
-    _ = await page.goto(details_url, wait_until="domcontentloaded", timeout=30_000)
-    final = urlsplit(page.url)
-    if not is_trusted_aeries_url(page.url, login_url) or not final.path.endswith(
-        "/GradebookDetails.aspx"
-    ):
-        raise AeriesAgendaError("aeries_agenda_origin_unverified")
+async def collect_aeries_agenda(page: Page) -> list[AgendaRecord]:
+    current = urlsplit(page.url)
+    if current.scheme != "https":
+        raise AeriesAgendaError("aeries_agenda_page_unrecognized")
     selector = page.locator(_GRADEBOOK_SELECTOR)
-    await selector.wait_for(state="visible", timeout=30_000)
+    if not await selector.is_visible():
+        hostname = current.hostname or ""
+        if (
+            hostname != "aeries.net"
+            and not hostname.endswith(".aeries.net")
+            and not await page.locator(_AERIES_DASHBOARD_SELECTOR).count()
+        ):
+            raise AeriesAgendaError("aeries_agenda_page_unrecognized")
+        details_url = urljoin(page.url, "GradebookDetails.aspx")
+        _ = await page.goto(details_url, wait_until="domcontentloaded", timeout=30_000)
+        if urlsplit(page.url).scheme != "https":
+            raise AeriesAgendaError("aeries_agenda_page_unrecognized")
+    try:
+        await selector.wait_for(state="visible", timeout=30_000)
+    except PlaywrightTimeout:
+        raise AeriesAgendaError("aeries_agenda_gradebook_unavailable") from None
     try:
         payloads = cast(object, await page.evaluate(_FETCH_GRADEBOOKS))
     except Exception:

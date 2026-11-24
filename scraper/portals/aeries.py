@@ -275,4 +275,4 @@ class Aeries(PortalEngine):
 
     @override
     async def get_agenda(self) -> list[AgendaRecord]:
-        return await collect_aeries_agenda(self.page, login_url=self.login_url)
+        return await collect_aeries_agenda(self.page)
