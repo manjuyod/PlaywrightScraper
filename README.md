@@ -407,10 +407,12 @@ missing-and-upcoming agenda flow as well. The flags can be combined.
 The explicit live diagnostic does not access CRM or Neon and does not persist grades
 or login outcomes. It reads only an operator-provided, Git-ignored account manifest;
 dedicated test accounts are strongly preferred. By default, success means `login()`
-completed and grade fetching is not attempted. Without `--portal`, it tests one
+completed and grade fetching is not attempted. By default it tests one
 random configured account for every registered portal. With `--portal`, it
 concurrently tests up to five configured accounts for that portal (or every
-available account when fewer exist). Pass `--grades` to continue through grade
+available account when fewer exist). Use `--test-id` to select one account by its
+manifest ID. If you also pass `--portal`, it must match the account's manifest
+portal. Pass `--grades` to continue through grade
 fetching after a successful login. Pass `--agenda` to fetch missing and upcoming
 work through both configured, supported agenda portals; it can be combined with
 `--grades`.
@@ -422,8 +424,8 @@ already covered by `.gitignore`'s `config/students.*` rule:
 [
   {
     "test_id": 1001,
-    "portal": "powerschool",
-    "login_url": "https://school.example/login",
+    "portal": "parentvue",
+    "login_url": "https://parentvue.school.example/",
     "id": "dedicated-test-user",
     "password": "dedicated-test-password"
   }
@@ -435,21 +437,22 @@ chmod 600 config/students.portal-test.json
 export PORTAL_TEST_ACCOUNTS_FILE=config/students.portal-test.json
 ```
 
-`test_id` is only a non-secret correlation value for diagnostic logs; it does not
-need to be a CRM student ID. On Windows, restrict the file's NTFS ACL to the account
-that runs the diagnostic.
+`test_id` is a unique positive integer within the manifest. It identifies the
+account for selection and in diagnostic logs. On Windows, restrict the file's NTFS
+ACL to the account that runs the diagnostic.
 
 ```powershell
 uv run python -m scraper.workflows.test_portal
-uv run python -m scraper.workflows.test_portal --portal powerschool
-uv run python -m scraper.workflows.test_portal --portal powerschool --seed 19 --headless
-uv run python -m scraper.workflows.test_portal --portal powerschool --grades
+uv run python -m scraper.workflows.test_portal --portal parentvue
+uv run python -m scraper.workflows.test_portal --portal parentvue --seed 19 --headless
+uv run python -m scraper.workflows.test_portal --portal parentvue --grades
 ```
 
-For an interactive failure investigation, run one account in a headed browser:
+For an interactive agenda investigation, use the `test_id` of an account with
+an agenda-capable portal:
 
 ```bash
-uv run python -m scraper.workflows.test_portal --portal powerschool --sample-size 1 --debug
+uv run python -m scraper.workflows.test_portal --test-id 1001 --agenda --debug
 ```
 
 `--debug` opens Chromium DevTools from startup. On failure, it also opens Playwright

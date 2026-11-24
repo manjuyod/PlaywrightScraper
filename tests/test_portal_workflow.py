@@ -4,7 +4,10 @@ import asyncio
 import json
 import os
 import random
+import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -94,6 +97,85 @@ def test_empty_portal_is_reported_as_skipped() -> None:
     assert len(results) == 1
     assert results[0].status == "skipped"
     assert results[0].student_record_id is None
+
+
+def test_targeted_agenda_debug_runs_only_the_manifest_account(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "students.portal-test.json"
+    _write_accounts(
+        path,
+        [
+            {
+                "test_id": test_id,
+                "portal": portal,
+                "login_url": f"https://{portal}.example/login",
+                "id": "test-user",
+                "password": "test-password",
+            }
+            for test_id, portal in [(7, "canvas"), (8, "canvas"), (9, "parentvue")]
+        ],
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["test_portal", "--students-file", str(path), "--test-id", "8", "--agenda", "--debug"],
+    )
+    observed = []
+
+    async def close():
+        pass
+
+    browser = SimpleNamespace(close=close)
+
+    async def launch(**kwargs):
+        assert kwargs["headless"] is False
+        assert kwargs["devtools"] is True
+        return browser
+
+    @asynccontextmanager
+    async def fake_playwright():
+        yield SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+
+    async def fake_fetch_agenda(active_browser, student, *, diagnostic=False):
+        assert active_browser is browser
+        observed.append((student["db_id"], student["portal"], diagnostic))
+        return SimpleNamespace(failures={}), student
+
+    monkeypatch.setattr(test_portal, "async_playwright", fake_playwright)
+    monkeypatch.setattr(test_portal, "fetch_student_agenda", fake_fetch_agenda)
+
+    assert asyncio.run(test_portal.main(test_portal._parse_args())) == 0
+    assert observed == [(8, "canvas", True)]
+
+
+@pytest.mark.parametrize(
+    ("test_id", "portal", "message"),
+    [
+        (42, None, "test_id 42 was not found"),
+        (7, "parentvue", "test_id 7 is configured for canvas, not parentvue"),
+    ],
+)
+def test_invalid_target_does_not_launch_a_browser(
+    test_id, portal, message, monkeypatch
+) -> None:
+    def unexpected_launch():
+        pytest.fail("Browser should only launch after target validation")
+
+    monkeypatch.setattr(test_portal, "async_playwright", unexpected_launch)
+    monkeypatch.setattr(test_portal, "load_students", lambda _path: [{"db_id": 7, "portal": "canvas"}])
+    args = test_portal.PortalTestArgs(
+        students_file=Path("unused.json"),
+        portal=portal,
+        sample_size=5,
+        seed=None,
+        headless=False,
+        grades=False,
+        agenda=True,
+        debug=True,
+        test_id=test_id,
+    )
+
+    with pytest.raises(ValueError, match=message):
+        asyncio.run(test_portal.main(args))
 
 
 def test_portal_defaults_to_login_only(monkeypatch) -> None:

@@ -1,7 +1,7 @@
 """Live smoke and stress tests for the registered portal engines.
 
-This is an explicit operational diagnostic, not a pytest test. It reads eligible
-student contexts through the read-only grade-db boundary and never posts results.
+This operational diagnostic reads test accounts from a protected local manifest
+and never posts results.
 """
 
 from __future__ import annotations
@@ -50,6 +50,7 @@ class PortalTestArgs:
     grades: bool
     agenda: bool
     debug: bool
+    test_id: int | None = None
 
 
 def _required_string(row: Mapping[str, object], field: str) -> str:
@@ -286,6 +287,22 @@ def _log_summary(results: Sequence[PortalTestResult], elapsed_seconds: int) -> N
 
 async def main(args: PortalTestArgs) -> int:
     students = load_students(args.students_file)
+    portal = args.portal.strip().lower() if args.portal else None
+    if portal is not None and portal not in managed_portals:
+        raise ValueError(f"unknown portal key: {portal}")
+    target = None
+    if args.test_id is not None:
+        target = next(
+            (student for student in students if student["db_id"] == args.test_id),
+            None,
+        )
+        if target is None:
+            raise ValueError(f"test_id {args.test_id} was not found in the account manifest")
+        if portal is not None and target["portal"] != portal:
+            raise ValueError(
+                f"test_id {args.test_id} is configured for {target['portal']}, not {portal}"
+            )
+
     rng = random.Random(args.seed)
     started = monotonic()
 
@@ -296,10 +313,18 @@ async def main(args: PortalTestArgs) -> int:
             args=["--disable-blink-features=AutomationControlled"],
         )
         try:
-            if args.portal:
-                portal = args.portal.strip().lower()
-                if portal not in managed_portals:
-                    raise ValueError(f"unknown portal key: {portal}")
+            if target is not None:
+                results = [
+                    await test_portal(
+                        browser,
+                        target["portal"],
+                        target,
+                        grades=args.grades,
+                        agenda=args.agenda,
+                        debug=args.debug,
+                    )
+                ]
+            elif portal is not None:
                 results = await stress_test(
                     browser,
                     students,
@@ -329,8 +354,8 @@ async def main(args: PortalTestArgs) -> int:
 def _parse_args() -> PortalTestArgs:
     parser = argparse.ArgumentParser(
         description=(
-            "Test login for one random student per portal, or stress one portal "
-            "with up to five random students. No results are persisted."
+            "Test a specific account, sample one account per portal, or stress-test "
+            "one portal with multiple accounts. No results are persisted."
         )
     )
     configured_file = os.getenv("PORTAL_TEST_ACCOUNTS_FILE", "").strip()
@@ -347,7 +372,12 @@ def _parse_args() -> PortalTestArgs:
     _ = parser.add_argument(
         "-p",
         "--portal",
-        help="Stress-test this portal instead of testing one student per portal.",
+        help="Limit sampling to this portal or verify the portal for --test-id.",
+    )
+    _ = parser.add_argument(
+        "--test-id",
+        type=int,
+        help="Run only the account with this test_id in the manifest.",
     )
     _ = parser.add_argument(
         "--sample-size",
@@ -369,7 +399,7 @@ def _parse_args() -> PortalTestArgs:
     _ = parser.add_argument(
         "--agenda",
         action="store_true",
-        help="Fetch the upcoming agenda using the student's configured agenda portal.",
+        help="Fetch missing and upcoming work from both supported configured slots.",
     )
     _ = parser.add_argument(
         "--debug",
@@ -381,6 +411,9 @@ def _parse_args() -> PortalTestArgs:
         ),
     )
     namespace = parser.parse_args()
+    test_id = cast(int | None, namespace.test_id)
+    if test_id is not None and test_id <= 0:
+        parser.error("--test-id must be a positive integer")
     if namespace.debug and namespace.headless:
         parser.error("--debug cannot be combined with --headless")
     return PortalTestArgs(
@@ -392,6 +425,7 @@ def _parse_args() -> PortalTestArgs:
         grades=cast(bool, namespace.grades),
         agenda=cast(bool, namespace.agenda),
         debug=cast(bool, namespace.debug),
+        test_id=test_id,
     )
 
 
