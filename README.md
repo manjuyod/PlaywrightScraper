@@ -282,6 +282,26 @@ opens a database connection, and its data is synthetic.
 
 Batch helpers live in `batches/`, including per-franchise pipelines and `pipeline_all_franchises.bat`.
 
+### Newport-Mesa (Franchise 28)
+
+`batches\pipeline_franchise_28.bat` runs grades followed by agendas for this franchise.
+The all-franchises grade batch also includes 28.
+
+For students configured with the district Aeries portal, Grade Checker follows
+the district redirect and reads published report-card marks. When the student's
+Aeries menu offers only grades and transcripts, the primary agenda records
+`unsupported_portal` and retains its last snapshot.
+
+For daily assignments on those accounts, configure CRM Portal 2 with
+`https://login.classlink.com/my/nmusd` and the student's verified **ClassLink**
+username and password. The district login asks for the username without the
+`@nmusd.us` suffix. The collector opens the **Schoology** tile and stores
+those assignments in the secondary agenda. When this ClassLink URL is already
+the primary portal, it supplies both Schoology course grades and the primary
+agenda. Existing Aeries URLs and saved portal keys work with this routing.
+CRM stores Portal 2 in `dbo.tblStudentGradePortalSecondary` under
+`StudentID`, `URL2`, `URL2Username`, and `URL2Password`.
+
 ## Rust Database Boundary
 
 Build the Windows MSVC release executable:

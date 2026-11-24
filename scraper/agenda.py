@@ -30,6 +30,8 @@ from scraper.config.logging import (
     suspend_log_context,
 )
 from scraper.portals import LoginError, get_portal
+from scraper.portals.aeries_agenda import AeriesAgendaUnavailable
+from scraper.portals.nmusd_classlink import is_nmusd_classlink_entry
 from scraper.portals.utils import get_portal_key_from_url
 from scraper.runner import (
     _advance_progress,
@@ -162,16 +164,22 @@ def resolve_agenda_slots(
     )
 
 
+def _supports_slot_agenda(slot: AgendaSlot) -> bool:
+    try:
+        engine = get_portal(slot.portal)
+    except ValueError:
+        return False
+    return engine.agenda_capable or (
+        slot.portal == "classlink" and is_nmusd_classlink_entry(slot.login_url)
+    )
+
+
 def is_agenda_eligible(student: Mapping[str, object]) -> bool:
     """Check slot credentials and current registry metadata without collection."""
     for slot in resolve_agenda_slots(student):
         if not all((slot.login_url, slot.username, slot.password, slot.portal)):
             continue
-        try:
-            engine = get_portal(slot.portal)
-        except ValueError:
-            continue
-        if engine.agenda_capable:
+        if _supports_slot_agenda(slot):
             return True
     return False
 
@@ -379,12 +387,7 @@ async def fetch_agenda(
             if not slot.portal:
                 await report(slot, None)
                 continue
-            try:
-                engine = get_portal(slot.portal)
-            except ValueError:
-                await report(slot, None)
-                continue
-            if not engine.agenda_capable:
+            if not _supports_slot_agenda(slot):
                 await report(slot, None)
                 continue
             workers[asyncio.create_task(collect_slot(slot))] = slot
@@ -402,6 +405,9 @@ async def fetch_agenda(
                     failure_code = None
                 except LoginError:
                     failure_code = "bad_login"
+                    failures[slot.key] = failure_code
+                except AeriesAgendaUnavailable:
+                    failure_code = "unsupported_portal"
                     failures[slot.key] = failure_code
                 except BaseException:
                     failure_code = "scrape_failed"

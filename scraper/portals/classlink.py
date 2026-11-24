@@ -1,7 +1,9 @@
 from __future__ import annotations
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from scraper.agenda_contract import AgendaRecord
 from .base import GradeMap, PortalEngine, UniversalLoginConfig
 from .utils import wait_after_nav
+from .nmusd_classlink import NmusdClasslinkError, is_nmusd_classlink_entry, launch_nmusd_schoology
 
 # TODO: Uses Infinite Campus after RapidIdentity; you can remove those pieces later if not needed.
 class Classlink(PortalEngine):
@@ -12,6 +14,16 @@ class Classlink(PortalEngine):
         username_selector="input#username",
         password_selector="input#password",
     )
+
+    async def login(self, first_name: str | None = None) -> None:
+        if is_nmusd_classlink_entry(self.login_url):
+            try:
+                self.page = await launch_nmusd_schoology(self.page, self.sid, self.pw)
+            except NmusdClasslinkError as exc:
+                self.logger.warning("portal.login.%s", str(exc))
+                raise
+            return
+        await super().login(first_name)
 
     async def after_login(self, first_name: str | None) -> None:
         _ = first_name
@@ -36,6 +48,9 @@ class Classlink(PortalEngine):
     )
     async def fetch_grades(self) -> GradeMap:
         self.logger.info("portal.fetch.started")
+        if is_nmusd_classlink_entry(self.login_url):
+            from .nmusd_schoology import collect_nmusd_schoology_grades
+            return await collect_nmusd_schoology_grades(self.page)
         if 'infinitecampus' in self.page.url:
             from .registry import get_portal
 
@@ -44,4 +59,10 @@ class Classlink(PortalEngine):
                 self.page, self.sid, self.pw, self.login_url
             ).fetch_grades()
         return {}
+
+    async def get_agenda(self) -> list[AgendaRecord]:
+        if is_nmusd_classlink_entry(self.login_url):
+            from .nmusd_schoology import collect_nmusd_schoology_agenda
+            return await collect_nmusd_schoology_agenda(self.page)
+        return await super().get_agenda()
     # ---------------------- PARSER ------------------------------------------

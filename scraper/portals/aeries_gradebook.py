@@ -1,4 +1,4 @@
-"""Tustin's current Aeries gradebook and its verified legacy URL transition."""
+"""District-specific Aeries grade formats and verified portal origins."""
 
 from __future__ import annotations
 
@@ -9,14 +9,22 @@ from bs4 import BeautifulSoup, Tag
 from playwright.async_api import Page
 
 from .base import GradeMap
-from .utils import canonicalize_course_title
+from .clever_entry import https_origin
+from .utils import canonicalize_course_title, canonicalize_grade
 
 
 _TUSTIN_LEGACY = "parentnet.tustin.k12.ca.us"
 _TUSTIN_CURRENT = "tustinusd.aeries.net"
+_NMUSD_LEGACY = "aeriesportal.nmusd.us"
+_NMUSD_CURRENT = "newportmesausd.aeries.net"
 _SUMMARY = "[id$='subGBS_tblEverything']"
 _INACTIVE = re.compile(r"\b(?:Dropped|Inactive)\b", re.IGNORECASE)
 _PERCENTAGE = re.compile(r"\(?\s*(\d+(?:\.\d+)?)\s*%?\s*\)?")
+_MARK_PERIOD = re.compile(r"GRD\.M([1-9]\d*)")
+
+
+def is_nmusd_url(url: str) -> bool:
+    return https_origin(url) in {f"https://{_NMUSD_LEGACY}", f"https://{_NMUSD_CURRENT}"}
 
 
 def is_tustin_url(url: str) -> bool:
@@ -27,7 +35,7 @@ def is_tustin_url(url: str) -> bool:
 
 
 def is_trusted_aeries_url(current_url: str, login_url: str) -> bool:
-    """Require the configured HTTPS origin, with one observed district alias."""
+    """Require the configured HTTPS origin or a verified district migration."""
     try:
         current, configured = urlsplit(current_url), urlsplit(login_url)
         if any(
@@ -38,6 +46,11 @@ def is_trusted_aeries_url(current_url: str, login_url: str) -> bool:
         current_port, configured_port = current.port or 443, configured.port or 443
     except ValueError:
         return False
+    if configured.hostname in {_NMUSD_LEGACY, _NMUSD_CURRENT}:
+        return (
+            is_nmusd_url(login_url) and is_nmusd_url(current_url)
+            and (configured.hostname == _NMUSD_LEGACY or current.hostname == configured.hostname)
+        )
     if (current.hostname, current_port) == (configured.hostname, configured_port):
         return True
     return (
@@ -45,6 +58,27 @@ def is_trusted_aeries_url(current_url: str, login_url: str) -> bool:
         and current.hostname == _TUSTIN_CURRENT
         and current_port == configured_port == 443
     )
+
+
+def parse_nmusd_report_card(html: str) -> GradeMap:
+    """Use each course's latest published reporting mark from Grades.aspx."""
+    soup = BeautifulSoup(html, "html.parser")
+    marks: dict[str, tuple[int, float]] = {}
+    for row in soup.select("tr[id$='ReadRow1']"):
+        for label in row.select("td[data-tcfc] label"):
+            label.decompose()
+        course = row.select_one("td[data-tcfc='CRS.CO']")
+        if course is None or not (title := canonicalize_course_title(course.get_text(" ", strip=True))):
+            continue
+        for cell in row.select("td[data-tcfc^='GRD.M']"):
+            period = _MARK_PERIOD.fullmatch(str(cell["data-tcfc"]))
+            if period is None:
+                continue
+            grade = canonicalize_grade(cell.get_text(" ", strip=True))
+            number = int(period[1])
+            if grade is not None and (title not in marks or number > marks[title][0]):
+                marks[title] = (number, grade)
+    return {title: grade for title, (_, grade) in marks.items()}
 
 
 def _summary_grade(title: Tag | None, score: Tag | None) -> tuple[str, float] | None:

@@ -37,6 +37,8 @@ EXPECTED_PORTALS = {
     "schoology",
     "schooltool",
     "student_connection",
+    "thinkwave",
+    "wakeid",
 }
 
 

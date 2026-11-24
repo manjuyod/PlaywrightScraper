@@ -24,6 +24,11 @@ class AeriesAgendaError(RuntimeError):
         super().__init__(code)
 
 
+class AeriesAgendaUnavailable(AeriesAgendaError):
+    def __init__(self) -> None:
+        super().__init__("aeries_agenda_unavailable")
+
+
 _GRADEBOOK_SELECTOR = "#ctl00_MainContent_subGBS_dlGN"
 _AERIES_DASHBOARD_SELECTOR = "#StudentNameDropDown, #NavMainGrades, #divClass"
 _ASSIGNMENT_ROOT = "[id$='assignmentsView']"
