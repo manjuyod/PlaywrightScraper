@@ -318,4 +318,6 @@ class Aeries(PortalEngine):
 
     @override
     async def get_agenda(self) -> list[AgendaRecord]:
+        if is_nmusd_url(self.login_url) or is_tustin_url(self.login_url):
+            return await collect_aeries_agenda(self.page, login_url=self.login_url)
         return await collect_aeries_agenda(self.page)

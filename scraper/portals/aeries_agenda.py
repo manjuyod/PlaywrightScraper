@@ -16,6 +16,7 @@ from scraper.assignment_metadata import (
     normalize_assignment_category,
     normalize_assignment_score,
 )
+from .aeries_gradebook import is_nmusd_url, is_trusted_aeries_url
 
 
 class AeriesAgendaError(RuntimeError):
@@ -239,12 +240,41 @@ def parse_aeries_gradebook(
     return records
 
 
-async def collect_aeries_agenda(page: Page) -> list[AgendaRecord]:
+def _nmusd_has_report_cards_only(html: str, page_url: str) -> bool:
+    if urlsplit(page_url).path.lower().rsplit("/", 1)[-1] not in {"dashboard.aspx", "grades.aspx"}:
+        return False
+    soup = BeautifulSoup(html, "html.parser")
+    if not soup.select_one("#NavMainGrades") or not soup.select_one("#NavSubGrades"):
+        return False
+    linked_pages: set[str] = set()
+    for link in soup.select("a, button"):
+        href = str(link.get("href", ""))
+        if re.search(r"gradebook|assignment", f"{href} {link.get('id', '')} {_text(link)}", re.I):
+            return False
+        if href:
+            try:
+                target = urljoin(page_url, href)
+            except ValueError:
+                continue
+            if is_trusted_aeries_url(target, page_url):
+                linked_pages.add(urlsplit(target).path.lower().rsplit("/", 1)[-1])
+    return "grades.aspx" in linked_pages and bool(linked_pages & {"transcript.aspx", "transcripts.aspx"})
+
+
+async def collect_aeries_agenda(page: Page, *, login_url: str | None = None) -> list[AgendaRecord]:
+    if login_url is not None and not is_trusted_aeries_url(page.url, login_url):
+        raise AeriesAgendaError("aeries_agenda_origin_unverified")
     current = urlsplit(page.url)
     if current.scheme != "https":
         raise AeriesAgendaError("aeries_agenda_page_unrecognized")
     selector = page.locator(_GRADEBOOK_SELECTOR)
     if not await selector.is_visible():
+        if (
+            login_url is not None
+            and is_nmusd_url(login_url)
+            and _nmusd_has_report_cards_only(await page.content(), page.url)
+        ):
+            raise AeriesAgendaUnavailable()
         hostname = current.hostname or ""
         if (
             hostname != "aeries.net"
@@ -254,7 +284,13 @@ async def collect_aeries_agenda(page: Page) -> list[AgendaRecord]:
             raise AeriesAgendaError("aeries_agenda_page_unrecognized")
         details_url = urljoin(page.url, "GradebookDetails.aspx")
         _ = await page.goto(details_url, wait_until="domcontentloaded", timeout=30_000)
-        if urlsplit(page.url).scheme != "https":
+        final = urlsplit(page.url)
+        if login_url is not None and (
+            not is_trusted_aeries_url(page.url, login_url)
+            or final.path.lower().endswith("/loginparent.aspx")
+        ):
+            raise AeriesAgendaError("aeries_agenda_origin_unverified")
+        if final.scheme != "https":
             raise AeriesAgendaError("aeries_agenda_page_unrecognized")
     try:
         await selector.wait_for(state="visible", timeout=30_000)

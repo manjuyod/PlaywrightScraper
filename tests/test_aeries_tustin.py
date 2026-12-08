@@ -145,6 +145,14 @@ def test_agenda_accepts_aeries_redirect_and_alternate_gradebook_path():
     asyncio.run(run())
 
 
+def test_configured_tustin_agenda_requires_the_district_after_redirect():
+    other_gradebook = "https://other.aeries.net/student/assignments"
+    page = Page(final_url=other_gradebook, gradebook_url=other_gradebook)
+    engine = Aeries(page, "student", "password", LEGACY_LOGIN)
+    with pytest.raises(AeriesAgendaError, match="origin_unverified"):
+        asyncio.run(engine.get_agenda())
+
+
 @pytest.mark.parametrize("url", [
     "https://tustinusd.aeries.net.attacker.test/student/Dashboard.aspx",
     "http://tustinusd.aeries.net/student/Dashboard.aspx",

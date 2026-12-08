@@ -168,8 +168,11 @@ def test_confirmed_newport_menu_without_assignment_access_is_unavailable():
     page = AsyncMock()
     page.url = CURRENT + "/student/Dashboard.aspx"
     page.content.return_value = MENU
+    selector = AsyncMock()
+    selector.is_visible.return_value = False
+    page.locator = lambda _: selector
     with pytest.raises(AeriesAgendaUnavailable, match="aeries_agenda_unavailable"):
-        asyncio.run(collect_aeries_agenda(page, login_url=LEGACY))
+        asyncio.run(Aeries(page, "student", "password", LEGACY).get_agenda())
     page.goto.assert_not_awaited()
 
 
@@ -187,7 +190,9 @@ def test_available_or_incomplete_menus_keep_normal_agenda_collection(dashboard, 
         page.url = CURRENT + "/student/" + final
 
     page.goto.side_effect = navigate
-    page.locator = lambda sel: AsyncMock()
+    selector = AsyncMock()
+    selector.is_visible.return_value = False
+    page.locator = lambda _: selector
     page.evaluate.return_value = [{
         "course": "Math", "html": '<div id="test_assignmentsView"></div>',
     }]
